@@ -16,10 +16,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const port = process.env.PORT || 8080;
 
-// Equivalent to mongoose connection
-// Pool is nothing but group of connections
-// If you pick one connection out of the pool and release it
-// the pooler will keep that connection open for sometime to other clients to reuse
 const pool = new pg.Pool({
   host: "localhost",
   port: process.env.POSTGRES_PORT,
@@ -40,8 +36,6 @@ app.use("/styles", express.static(path.join(__dirname, "styles")));
 
 app.use("/auth", authRouter);
 
-
-
 app.get("/login", (req, res) => {
   res.sendFile(path.join(__dirname, "pages", "login.html"));
 })
@@ -50,19 +44,38 @@ app.get("/register", (req, res) => {
   res.sendFile(path.join(__dirname, "pages", "register.html"));
 })
 
-
-app.get("/", authenticate, (req, res) => {
-  res.sendFile(__dirname + "/index.html");
+app.get("/", (req, res) => {
+  res.sendFile(path.join(__dirname, "pages", "movies.html"));
 });
-//get all seats
+
+app.get("/movie/:id", authenticate, (req, res) => {
+  res.sendFile(path.join(__dirname, "index.html"));
+});
+
+// get all movies
+app.get("/api/movies", async (req, res) => {
+  const result = await pool.query("SELECT * FROM movies ORDER BY id");
+  res.send(result.rows);
+});
+
+// get all seats with booking status for a specific movie
 app.get("/seats", async (req, res) => {
+  const { movieId } = req.query;
+
+  if (!movieId) {
+    return res.status(400).json({ error: "movieId query param is required" });
+  }
+
   const sql = `
-    SELECT s.id, s.number, s.isbooked, u.name AS booked_by
+    SELECT s.id, s.number,
+      CASE WHEN b.id IS NOT NULL THEN 1 ELSE 0 END AS isbooked,
+      u.name AS booked_by
     FROM seats s
-    LEFT JOIN bookings b ON b.seat_id = s.id
+    LEFT JOIN bookings b ON b.seat_id = s.id AND b.movie_id = $1
     LEFT JOIN users u ON u.id = b.user_id
+    ORDER BY s.number
   `;
-  const result = await pool.query(sql);
+  const result = await pool.query(sql, [movieId]);
   res.send(result.rows);
 });
 
@@ -70,44 +83,31 @@ app.get("/seats", async (req, res) => {
 app.post("/book-seat", authenticate, async (req, res) => {
   const conn = await pool.connect();
   try {
-    const { seatId } = req.body;
+    const { seatId, movieId } = req.body;
     const userName = req.user.name;
     const userId = req.user.id;
 
-    if (!seatId) {
-      return res.status(400).json({ success: false, message: "seatId is required" });
+    if (!seatId || !movieId) {
+      return res.status(400).json({ success: false, message: "seatId and movieId are required" });
     }
 
-    // payment integration should be here
-    // verify payment
-
-    //begin transaction
-    // KEEP THE TRANSACTION AS SMALL AS POSSIBLE
     await conn.query("BEGIN");
 
-    //getting the row to make sure it is not booked
-    /// $1 is a variable which we are passing in the array as the second parameter of query function,
-    // Why do we use $1? -> this is to avoid SQL INJECTION
-    // (If you do ${id} directly in the query string,
-    // then it can be manipulated by the user to execute malicious SQL code)
-    const sql = "SELECT * FROM seats WHERE id = $1 AND isbooked = 0 FOR UPDATE";
-    const result = await conn.query(sql, [seatId]);
+    // check if this seat is already booked for this movie
+    const sql = "SELECT * FROM bookings WHERE seat_id = $1 AND movie_id = $2 FOR UPDATE";
+    const result = await conn.query(sql, [seatId, movieId]);
 
-    //if no rows found then the operation should fail can't book
-    // This shows we Do not have the current seat available for booking
-    if (result.rowCount === 0) {
+    if (result.rowCount > 0) {
       await conn.query("ROLLBACK");
-      return res.status(409).json({ success: false, message: "Seat already booked" });
+      return res.status(409).json({ success: false, message: "Seat already booked for this movie" });
     }
 
-    //if we get the row, we are safe to update
-    const sqlU = "UPDATE seats SET isbooked = 1 WHERE id = $1";
-    await conn.query(sqlU, [seatId]);
+    // insert booking record
+    await conn.query(
+      "INSERT INTO bookings (seat_id, user_id, movie_id) VALUES ($1, $2, $3)",
+      [seatId, userId, movieId]
+    );
 
-    // Also insert a record in the bookings table
-    await conn.query("INSERT INTO bookings (seat_id, user_id) VALUES ($1, $2)", [seatId, userId]);
-
-    //end transaction by committing
     await conn.query("COMMIT");
 
     ApiResponse.ok(res, "Seat booked successfully", { booked_by: userName });
@@ -116,7 +116,7 @@ app.post("/book-seat", authenticate, async (req, res) => {
     console.log(ex);
     res.status(500).json({ success: false, message: "Internal server error" });
   } finally {
-    conn.release(); // release the connection back to the pool (so we do not keep the connection open unnecessarily)
+    conn.release();
   }
 });
 

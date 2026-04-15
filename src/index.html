@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Stellar Seat Booking</title>
+    <title>Book Seats | ChaiCode Cinema</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
-      @import url("https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&display=swap");
+      @import url("https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800&display=swap");
       body {
         font-family: "Outfit", sans-serif;
         background-color: #0f172a;
@@ -20,17 +20,25 @@
     <div
       class="max-w-7xl w-full bg-slate-800/80 backdrop-blur-xl rounded-3xl shadow-2xl p-10 border border-slate-700/50"
     >
+      <!-- Back link -->
+      <a href="/" class="inline-flex items-center gap-2 text-slate-400 hover:text-emerald-400 transition-colors mb-6 text-sm font-medium">
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
+        </svg>
+        Back to Movies
+      </a>
+
       <div class="text-center mb-10">
         <h1
           class="text-4xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-cyan-400 mb-4 tracking-tight"
         >
-          ChaiCode Cinema - Now Showing<br />
+          ChaiCode Cinema<br />
           <br />
           <span class="text-red-400">
-            <span class="font-bold">Dhurandhar The Revenge</span>
+            <span id="movieTitle" class="font-bold">Loading...</span>
           </span>
         </h1>
-        <p class="text-slate-400 text-lg">Jassi ko ghar ki yaad kyu nhi aai?</p>
+        <p class="text-slate-400 text-lg">Select your seat and confirm to book</p>
       </div>
 
       <div class="flex justify-center mb-10">
@@ -80,9 +88,33 @@
     </div>
 
     <script>
+      // extract movieId from URL: /movie/:id
+      const pathParts = window.location.pathname.split("/");
+      const movieId = pathParts[2]; // /movie/<id>
+
+      if (!movieId) {
+        window.location.href = "/";
+      }
+
+      // fetch movie info and set the title
+      async function loadMovieInfo() {
+        try {
+          const res = await fetch("/api/movies");
+          const movies = await res.json();
+          const movie = movies.find((m) => m.id == movieId);
+          if (movie) {
+            document.getElementById("movieTitle").textContent = movie.name;
+            document.title = `${movie.name} - Book Seats | ChaiCode Cinema`;
+          }
+        } catch (e) {
+          console.error("Failed to load movie info", e);
+        }
+      }
+      loadMovieInfo();
+
       async function run() {
         const tbl = document.getElementById("tbl");
-        const res = await fetch("/seats");
+        const res = await fetch(`/seats?movieId=${movieId}`);
         const resarray = await res.json();
         const j = resarray.sort((a, b) => a.number - b.number);
         let tr;
@@ -173,7 +205,7 @@
           const res = await fetch("/book-seat", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ seatId }),
+            body: JSON.stringify({ seatId, movieId: Number(movieId) }),
           });
           const data = await res.json();
 
